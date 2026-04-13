@@ -3,15 +3,26 @@ from numba import cuda
 import os
 
 inject_float32 = cuda.declare_device("inject_float32", "float32(float32, int32, int8)")
-
 basedir = os.path.dirname(os.path.abspath(__file__))
 c_injects_file = os.path.join(basedir, "injects.cu")
+
+
+# Ugly hack. To have a custom multiplier, we are going to declare statically a 
+# file called `multiplier.cu` that contains a single function. Such function 
+# just multiplies two values in float32. And that's it :shrug: 
+multiplier = cuda.declare_device("multiplier", "float32(float32, float32)")
+#nevertheless, if the file doesn't exist, we use a placeholder file right here
+multiplier_file = os.path.join(os.getcwd(), "multiplier.cu")
+print(f"Searching for custom multilpier file in {multiplier_file}")
+if not os.path.isfile(multiplier_file):
+    multiplier_file = os.path.join( basedir, "multiplier.cu")
+    print(f"Custom multiplier file not found. Using {multiplier_file}")
 
 @cuda.jit(
     "void(float32[:,:], float32[:,:], float32[:,:],"
             "int32[:,:,:], int32[:,:,:], int32[:,:,:],"
             "int8, boolean )",
-    link=[c_injects_file], 
+    link=[c_injects_file, multiplier_file], 
     inline=True)
 def injected_matmul_old_float32(
         A, B, C, 
@@ -36,7 +47,7 @@ def injected_matmul_old_float32(
                 a_value = inject_float32( A[i, k], inject_A[i, j, k], injection_type )
                 b_value = inject_float32( B[k, j], inject_B[i, j, k], injection_type )
 
-                c_tmp += a_value*b_value
+                c_tmp += multiplier(a_value, b_value)
                 # print( "(", thread_id_x, ", ", thread_id_y, "):", a_value, b_value, c_tmp)
 
                 c_tmp = inject_float32(c_tmp, inject_C[i, j, k], injection_type)
